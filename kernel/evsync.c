@@ -1,15 +1,47 @@
 #include <linux/evsync.h>
+#include <linux/sched.h>
+#include <linux/slab.h>
 #include <linux/syscalls.h>
 
 DEFINE_MUTEX(evsync_lock);
+static LIST_HEAD(evsync_list);
+static int evsync_count;
+static int evsync_last_id;
 
 struct evsync *evsync_find(int id)
 {
+	struct evsync *es;
+
+	list_for_each_entry(es, &evsync_list, es_entry) {
+		if (es->es_id == id)
+			return es;
+	}
 	return NULL;
 }
 
 void evsync_put(struct evsync *es)
 {
+	if (--es->es_refs == 0)
+		kfree(es);
+}
+
+static struct evsync *evsync_create(void)
+{
+	struct evsync *es;
+
+	if (evsync_count >= EVSYNC_MAX || evsync_last_id == INT_MAX)
+		return ERR_PTR(-ENOSPC);
+
+	es = kzalloc(sizeof(*es), GFP_KERNEL_ACCOUNT);
+	if (!es)
+		return ERR_PTR(-ENOMEM);
+
+	INIT_LIST_HEAD(&es->es_owners);
+	init_waitqueue_head(&es->es_wq);
+	es->es_id = ++evsync_last_id;
+	list_add_tail(&es->es_entry, &evsync_list);
+	evsync_count++;
+	return es;
 }
 
 void evsync_exit(void)
@@ -18,7 +50,32 @@ void evsync_exit(void)
 
 SYSCALL_DEFINE1(eventopen, int, id)
 {
-	return 0;
+	struct evsync_owner *eo;
+	struct evsync *es;
+	int ret;
+
+	if (id != 0)
+		return -EINVAL;
+
+	eo = kmalloc(sizeof(*eo), GFP_KERNEL_ACCOUNT);
+	if (!eo)
+		return -ENOMEM;
+
+	mutex_lock(&evsync_lock);
+	es = evsync_create();
+	if (IS_ERR(es)) {
+		ret = PTR_ERR(es);
+		kfree(eo);
+		goto out;
+	}
+
+	eo->eo_tgid = get_pid(task_tgid(current));
+	list_add(&eo->eo_entry, &es->es_owners);
+	es->es_refs++;
+	ret = es->es_id;
+out:
+	mutex_unlock(&evsync_lock);
+	return ret;
 }
 
 SYSCALL_DEFINE1(eventclose, int, id)
