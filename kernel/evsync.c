@@ -61,6 +61,23 @@ static void evsync_drop_owner(struct evsync *es, struct evsync_owner *eo)
 
 void evsync_exit(void)
 {
+	struct pid *tgid = task_tgid(current);
+	struct evsync_owner *eo, *next_eo;
+	struct evsync *es, *next_es;
+
+	if (list_empty(&evsync_list))
+		return;
+
+	mutex_lock(&evsync_lock);
+	list_for_each_entry_safe(es, next_es, &evsync_list, es_entry) {
+		es->es_refs++;
+		list_for_each_entry_safe(eo, next_eo, &es->es_owners, eo_entry) {
+			if (eo->eo_tgid == tgid)
+				evsync_drop_owner(es, eo);
+		}
+		evsync_put(es);
+	}
+	mutex_unlock(&evsync_lock);
 }
 
 SYSCALL_DEFINE1(eventopen, int, id)
