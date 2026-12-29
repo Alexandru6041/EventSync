@@ -44,6 +44,21 @@ static struct evsync *evsync_create(void)
 	return es;
 }
 
+static void evsync_drop_owner(struct evsync *es, struct evsync_owner *eo)
+{
+	list_del(&eo->eo_entry);
+	put_pid(eo->eo_tgid);
+	kfree(eo);
+
+	if (list_empty(&es->es_owners)) {
+		list_del(&es->es_entry);
+		evsync_count--;
+		WRITE_ONCE(es->es_closing, true);
+		wake_up_all(&es->es_wq);
+	}
+	evsync_put(es);
+}
+
 void evsync_exit(void)
 {
 }
@@ -86,5 +101,28 @@ out:
 
 SYSCALL_DEFINE1(eventclose, int, id)
 {
-	return 0;
+	struct pid *tgid = task_tgid(current);
+	struct evsync_owner *eo;
+	struct evsync *es;
+	int ret = -ENOENT;
+
+	if (id <= 0)
+		return -EINVAL;
+
+	mutex_lock(&evsync_lock);
+	es = evsync_find(id);
+	if (!es)
+		goto out;
+
+	ret = -EPERM;
+	list_for_each_entry(eo, &es->es_owners, eo_entry) {
+		if (eo->eo_tgid == tgid) {
+			evsync_drop_owner(es, eo);
+			ret = 0;
+			break;
+		}
+	}
+out:
+	mutex_unlock(&evsync_lock);
+	return ret;
 }
