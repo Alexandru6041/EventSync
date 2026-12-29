@@ -54,7 +54,7 @@ SYSCALL_DEFINE1(eventopen, int, id)
 	struct evsync *es;
 	int ret;
 
-	if (id != 0)
+	if (id < 0)
 		return -EINVAL;
 
 	eo = kmalloc(sizeof(*eo), GFP_KERNEL_ACCOUNT);
@@ -62,7 +62,13 @@ SYSCALL_DEFINE1(eventopen, int, id)
 		return -ENOMEM;
 
 	mutex_lock(&evsync_lock);
-	es = evsync_create();
+	if (id == 0) {
+		es = evsync_create();
+	} else {
+		es = evsync_find(id);
+		if (!es)
+			es = ERR_PTR(-ENOENT);
+	}
 	if (IS_ERR(es)) {
 		ret = PTR_ERR(es);
 		kfree(eo);
