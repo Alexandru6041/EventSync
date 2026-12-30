@@ -44,6 +44,11 @@ static void test_child(void)
 	long id = eventopen(0);
 	pid_t pid = fork();
 	int st = -1;
+	if (pid < 0) {
+    perror("fork");
+    eventclose(id);
+    failed = 1;
+    return;}
 
 	if (pid == 0) {
 		if (!gives(eventclose(id), EPERM))
@@ -64,9 +69,21 @@ static void test_exit(int sig)
 	long id = -1;
 	pid_t pid;
 
-	if (pipe(p) == -1)
-		return;
+	if (pipe(p) == -1) {
+    perror("pipe");
+    failed = 1;
+    return;
+	}
+
 	pid = fork();
+
+	if (pid < 0) {
+		perror("fork");
+		close(p[0]);
+		close(p[1]);
+		failed = 1;
+		return;
+	}
 	if (pid == 0) {
 		id = eventopen(0);
 		eventopen(id);
@@ -91,7 +108,11 @@ static void test_limit(void)
 {
 	pid_t pid = fork();
 	int n = 0, st = -1;
-
+	if (pid < 0) {
+    perror("fork");
+    failed = 1;
+    return;
+	}
 	if (pid == 0) {
 		while (n < 1000 && eventopen(0) > 0)
 			n++;
